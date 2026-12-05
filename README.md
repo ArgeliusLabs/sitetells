@@ -4,6 +4,8 @@ Point it at a website and it looks for the little "tells" that show what languag
 
 A lot of this is stuff nobody ever looks at. Most people read the page. This reads the plumbing underneath it, where the defaults, leftovers and habits of the people who built it tend to pile up.
 
+If you want the method itself, step by step, with or without the tool, read [GUIDE.md](GUIDE.md).
+
 ## The hard part: "supports Chinese users" vs "built by Chinese speakers"
 
 Those two things look similar and mean completely different things. Lots of legit Western sites support Chinese, Russian, or Persian readers. That's just good i18n. What's interesting is a site that presents as one thing while its plumbing says another.

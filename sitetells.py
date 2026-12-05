@@ -51,7 +51,7 @@ import tinycss2
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import signatures as S  # noqa: E402
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
