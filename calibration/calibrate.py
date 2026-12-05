@@ -45,6 +45,8 @@ def page_status(rep, requested):
     if rep.get("errors") and not rep.get("final_url"):
         return "dead", rep["errors"][0][:80]
     errs = " ".join(rep.get("errors") or [])
+    if "could not fetch page" in errs and "web.archive.org" in errs:
+        return "archive_error", errs[:80]  # archive.org throttled or timed out; worth a re-run
     if "could not fetch page" in errs or "no Wayback snapshot" in errs:
         return "dead", errs[:80]
     final = (re.sub(r"^\w+://", "", rep.get("final_url") or "").split("/")[0]).split(":")[0].lower()
@@ -135,9 +137,18 @@ def main():
     ap.add_argument("--timeout", type=int, default=20)
     ap.add_argument("--max-assets", type=int, default=8)
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
+    ap.add_argument("--wayback-concurrency", type=int, default=2,
+                    help="max simultaneous requests to archive.org across all workers (default 2)")
+    ap.add_argument("--retry-from", help="a previous results.csv: only re-run rows that were "
+                                         "archive_error or error there")
     args = ap.parse_args()
 
+    st.set_wayback_concurrency(args.wayback_concurrency)
     rows = list(csv.DictReader(open(args.domains, encoding="utf-8")))
+    if args.retry_from:
+        redo = {r["domain"] for r in csv.DictReader(open(args.retry_from, encoding="utf-8"))
+                if r["status"] in ("archive_error", "error")}
+        rows = [r for r in rows if r["domain"] in redo]
     if args.group:
         rows = [r for r in rows if r["group"] == args.group]
     if args.campaign:

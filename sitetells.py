@@ -254,6 +254,33 @@ class Resp:
             return self.content.decode("utf-8", errors="replace")
 
 
+import threading as _threading
+import time as _time
+
+# archive.org throttles hard (429s and dropped connections), so every Wayback request in the
+# process shares one small concurrency limit, a minimum gap, and retries with backoff.
+WAYBACK_CONCURRENCY = 2
+WAYBACK_MIN_GAP = 1.0      # seconds between request starts
+WAYBACK_RETRIES = 5
+_wb_sem = _threading.BoundedSemaphore(WAYBACK_CONCURRENCY)
+_wb_lock = _threading.Lock()
+_wb_last = [0.0]
+
+
+def set_wayback_concurrency(n: int):
+    global _wb_sem, WAYBACK_CONCURRENCY
+    WAYBACK_CONCURRENCY = max(1, n)
+    _wb_sem = _threading.BoundedSemaphore(WAYBACK_CONCURRENCY)
+
+
+def _wb_wait_turn():
+    with _wb_lock:
+        gap = WAYBACK_MIN_GAP - (_time.time() - _wb_last[0])
+        if gap > 0:
+            _time.sleep(gap)
+        _wb_last[0] = _time.time()
+
+
 class Fetcher:
     def __init__(self, timeout=20, ua=DEFAULT_UA, accept_language="en-US,en;q=0.9",
                  insecure=False, local_root=None, allow_remote=True, max_bytes=6_000_000):
@@ -303,9 +330,31 @@ class Fetcher:
         return r
 
     def _get_remote(self, url: str) -> Resp:
+        if "archive.org/" not in url:
+            return self._get_once(url)
+        r = Resp(url)
+        for attempt in range(WAYBACK_RETRIES):
+            with _wb_sem:
+                _wb_wait_turn()
+                r = self._get_once(url, connect_timeout=30, read_timeout=max(self.timeout, 45))
+            retry_after = 0
+            if r.status == 429 or r.status >= 500:
+                try:
+                    retry_after = int(r.headers.get("retry-after", "0"))
+                except ValueError:
+                    retry_after = 0
+            elif not r.error:
+                return r
+            elif not re.search(r"Timeout|ConnectionError|RemoteDisconnected|Max retries", r.error):
+                return r
+            _time.sleep(max(retry_after, 5 * (2 ** attempt)))  # 5, 10, 20, 40, 80 s
+        return r
+
+    def _get_once(self, url: str, connect_timeout=None, read_timeout=None) -> Resp:
         r = Resp(url)
         try:
-            resp = self.s.get(url, timeout=self.timeout, stream=True, allow_redirects=True)
+            to = (connect_timeout or self.timeout, read_timeout or self.timeout)
+            resp = self.s.get(url, timeout=to, stream=True, allow_redirects=True)
             r.status = resp.status_code
             r.headers = {k.lower(): v for k, v in resp.headers.items()}
             r.url = resp.url
@@ -324,13 +373,20 @@ class Fetcher:
 def wayback_lookup(url: str, timestamp: str = "") -> Optional[str]:
     """Closest Wayback snapshot timestamp for url (optionally near YYYYMMDD[hhmmss])."""
     q = f"https://archive.org/wayback/available?url={url}" + (f"&timestamp={timestamp}" if timestamp else "")
-    try:
-        d = requests.get(q, timeout=30, headers={"User-Agent": f"sitetells/{__version__}"}).json()
-        snap = (d.get("archived_snapshots") or {}).get("closest") or {}
-        if snap.get("available") and str(snap.get("status", "200")).startswith(("2", "3")):
-            return snap.get("timestamp")
-    except (requests.RequestException, ValueError):
-        pass
+    for attempt in range(WAYBACK_RETRIES):
+        try:
+            with _wb_sem:
+                _wb_wait_turn()
+                resp = requests.get(q, timeout=(30, 60), headers={"User-Agent": f"sitetells/{__version__}"})
+            if resp.status_code == 429 or resp.status_code >= 500:
+                raise requests.ConnectionError(f"HTTP {resp.status_code}")
+            d = resp.json()
+            snap = (d.get("archived_snapshots") or {}).get("closest") or {}
+            if snap.get("available") and str(snap.get("status", "200")).startswith(("2", "3")):
+                return snap.get("timestamp")
+            return None
+        except (requests.RequestException, ValueError):
+            _time.sleep(5 * (2 ** attempt))
     return None
 
 
@@ -441,7 +497,7 @@ def collect(target: str, fetcher: Fetcher, max_assets=25, probe_maps=False, is_f
     prefetch += [u for u in list(dict.fromkeys(ext_js))[:max_assets] if first_party(u)]
     if len(prefetch) > 1:
         import concurrent.futures as _cf
-        with _cf.ThreadPoolExecutor(8) as ex:
+        with _cf.ThreadPoolExecutor(WAYBACK_CONCURRENCY if fetcher.wayback_ts else 8) as ex:
             list(ex.map(fetcher.get, prefetch))
     seen = set()
     queue = list(dict.fromkeys(links))[:max_assets]

@@ -298,3 +298,27 @@ def test_theme_code_comments_are_ignored(tmp_path):
     args = st.default_args(file=str(d / "index.html"), no_lookups=True)
     rep = st.analyze(args.file, args)
     assert "comments" not in keys(rep)
+
+
+def test_wayback_retries_on_429(monkeypatch):
+    f = st.Fetcher()
+    calls = []
+
+    def once(url, connect_timeout=None, read_timeout=None):
+        calls.append(url)
+        r = st.Resp(url, status=429 if len(calls) < 3 else 200, content=b"ok")
+        r.headers = {"retry-after": "0"}
+        return r
+    monkeypatch.setattr(f, "_get_once", once)
+    monkeypatch.setattr(st._time, "sleep", lambda s: None)
+    monkeypatch.setattr(st, "WAYBACK_MIN_GAP", 0)
+    r = f._get_remote("https://web.archive.org/web/2024id_/https://example.org/")
+    assert r.status == 200 and len(calls) == 3
+
+
+def test_non_archive_requests_are_not_retried(monkeypatch):
+    f = st.Fetcher()
+    calls = []
+    monkeypatch.setattr(f, "_get_once", lambda url, **kw: calls.append(url) or st.Resp(url, status=429))
+    f._get_remote("https://example.org/")
+    assert len(calls) == 1
