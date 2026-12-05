@@ -322,3 +322,34 @@ def test_non_archive_requests_are_not_retried(monkeypatch):
     monkeypatch.setattr(f, "_get_once", lambda url, **kw: calls.append(url) or st.Resp(url, status=429))
     f._get_remote("https://example.org/")
     assert len(calls) == 1
+
+
+# from the full archived calibration run
+def _fw_hits(text):
+    import signatures as S
+    import re
+    return [note for rx, reg, w, tier, note in S.FRAMEWORKS if re.search(rx, text, re.I)]
+
+
+def test_framework_patterns_ignore_random_strings():
+    assert _fw_hits("var k=['kP','ib5RW6W','cSkcAmob','jLNdUCoz','WOOOaCkf']") == []          # AP News
+    assert _fw_hits('<div class="HomepageMiddle_root__RS160"><div class="x">') == []          # The Atlantic
+    assert _fw_hits("n1.ntv.com.tr/gorsel/BeZ_qg5lMUCOzAOvkE034w.jpg?width=1080") == []       # PAPERWALL
+
+
+def test_framework_patterns_still_match_the_real_thing():
+    assert any("uCoz" in n for n in _fw_hits('<script src="//s1.ucoz.net/src/u.js"></script>'))
+    assert any("DataLife" in n for n in _fw_hits("<script>var dle_root = '/';</script>"))
+    assert any("Bitrix" in n for n in _fw_hits('<link href="/bitrix/templates/main/style.css">'))
+
+
+def test_guillemets_only_count_on_english_pages(tmp_path):
+    rep = _page(tmp_path, "<html lang='fr'><body><p>Le ministre a parlé de « souveraineté » et de « sécurité » hier soir à Paris.</p></body></html>")
+    assert "guillemets" not in keys(rep)
+
+
+def test_native_font_name_as_fallback_is_weak(tmp_path):
+    # spiegel.agency (Doppelganger clone): Japanese font names deep in a cloned fallback stack
+    rep = _page(tmp_path, f"<html lang='en'><head><style>.x{{font-family: Helvetica, Arial, メイリオ, meiryo, sans-serif}}</style></head><body>{ENGLISH_BODY}</body></html>")
+    f = [x for x in rep["findings"] if x["key"] == "font-native-name"]
+    assert f and f[0]["weight"] <= 3

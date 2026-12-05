@@ -860,7 +860,7 @@ def analyze_fonts(page: Page, F: Findings, content_region: str, info: dict):
                 info["font_stacks"].append(entry)
                 continue
             if has_nonlatin(font):
-                F.add("font-native-name", "build", reg, 7,
+                F.add("font-native-name", "build", reg, 7 if not latin_before else 3,
                       f"Font named in {label(reg)} characters ('{font}')",
                       "Writing a font's name in Chinese/Japanese/etc characters instead of its English "
                       "name is a habit of developers working in that language. Sites built elsewhere "
@@ -1156,11 +1156,12 @@ def analyze_text(page: Page, F: Findings, content_region: str, info: dict):
               "Russian-layout keyboard, or is deliberate homoglyph substitution to dodge keyword "
               "filters. Both are worth knowing.", [repr(w) for w in list(dict.fromkeys(mixed))[:6]])
 
-    if "№" in vis:
+    is_english = (soup.find("html").get("lang", "en") if soup.find("html") else "en").lower()[:2] in ("en", "")
+    if "№" in vis and is_english:
         F.add("numero", "content", "ru", 3, "Uses the № numero sign in English text",
               "№ is standard in Russian and other Cyrillic typing, rare in English.", ["№"])
     g = len(re.findall("[«»]", vis))
-    if g >= 2:
+    if g >= 2 and is_english:  # native punctuation in French, Russian, German, Turkish...
         F.add("guillemets", "content", "ru", 1, f"Guillemets « » in English text ({g})",
               "« » are standard quotes in Russian (also French and others). Weak on its own.", [])
 

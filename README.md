@@ -119,9 +119,9 @@ It's been calibrated against 300+ influence-operation domains that governments, 
 
 The short version: it's precise, not sensitive.
 
-- It found the build environment on 7 of 8 openly state-run outlets (CGTN, Xinhua, Global Times, TASS, Sputnik...).
-- It produced zero false positives on the control sites, including heavily multilingual ones like VOA, RFA, the UN and Euronews.
-- It misses professional operations built on stock tooling. On PAPERWALL's 100+ live sites, which run commercial WordPress themes, it mostly found nothing beyond a few weak content tells. When the builders didn't write the code, the code has nothing to give away.
+- Zero false positives on 25 control sites, including heavily multilingual ones like VOA, RFA, the UN, the WHO and Euronews.
+- It found the build environment on 9 of 14 openly state-run outlets (Global Times, Xinhua, China Daily, TASS, Sputnik...), mostly from developer comments and debug messages left in their code.
+- On 226 analysable covert sites it detected 2, both hand-built CopyCop sites posing as US local news with Russian comments in their CSS. It missed the rest. PAPERWALL, Storm-2035 and Doppelganger run on commercial WordPress themes, page builders or cloned pages, so there's no hand-written code with the builders' language in it.
 
 So a STRONG or MODERATE result is worth taking seriously, and a clean result doesn't mean a site is clean. Custom-built sites leak a lot more than ones built on commercial themes.
 
