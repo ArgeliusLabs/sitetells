@@ -198,6 +198,21 @@ _add_fonts("vi", "Vietnamese-focused web font", [
     "Mulish Vietnamese",
 ])
 
+# Regions whose fonts draw Latin text natively and are widely used outside that region
+# (PT Serif, Gilroy, Be Vietnam Pro...). Putting one first says much less than putting a CJK,
+# Arabic or Thai font first, so these get capped weights.
+LATIN_CAPABLE_FONT_REGIONS = {"ru", "vi"}
+
+# Individual fonts from other regions that are also popular Latin fonts on Google Fonts.
+LATIN_CAPABLE_FONTS = {
+    "heebo", "assistant", "frank ruhl libre", "secular one", "rubik hebrew", "open sans hebrew",
+    "varela round hebrew", "arimo hebrew", "cairo", "tajawal", "almarai", "readex pro",
+    "alexandria", "changa", "el messiri", "mada", "kanit", "prompt", "sarabun", "mitr",
+    "chakra petch", "bai jamjuree", "k2d", "krub", "niramit", "taviraj", "trirong", "pridi",
+    "anuphan", "ibm plex sans thai", "ibm plex sans arabic", "ibm plex sans kr", "m plus 1p",
+    "m plus rounded 1c", "kosugi maru", "be vietnam pro",
+}
+
 # Fonts that render Latin text and are neutral. Used to decide whether a
 # regional font comes first in a stack or is just a fallback.
 GENERIC_FAMILIES = {
@@ -515,7 +530,7 @@ FRAMEWORKS = [
     (r"ruoyi", "zh-Hans", 7, "build", "RuoYi (Chinese admin framework)"),
     (r"jeecg", "zh-Hans", 7, "build", "JeecgBoot (Chinese low-code)"),
     (r"layui", "zh-Hans", 6, "build", "Layui (UI kit used almost only by Chinese devs)"),
-    (r"uni-app|uniapp|dcloud", "zh-Hans", 6, "build", "uni-app (Chinese cross-platform framework)"),
+    (r"\buni-app\b|\buniapp\b|dcloud\.net\.cn|\bdcloudio\b", "zh-Hans", 6, "build", "uni-app (Chinese cross-platform framework)"),
     (r"\bvant\b|vant\.min|/vant@", "zh-Hans", 4, "build", "Vant UI (Youzan)"),
     (r"element-ui|element-plus|\bel-button\b|\bel-dialog\b", "zh-Hans", 3, "build", "Element UI (Eleme; common in China, used abroad)"),
     (r"iview|view-design|ivu-", "zh-Hans", 4, "build", "iView / ViewDesign (Chinese UI kit)"),

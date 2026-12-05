@@ -178,3 +178,109 @@ def test_render_measures_fullwidth_quotes():
         assert q["full_width"] >= 1
     finally:
         srv.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# Regression tests from calibration (each one was a real false positive or miss)
+# ---------------------------------------------------------------------------
+def _page(tmp_path, html, css=None):
+    d = tmp_path / "s"
+    d.mkdir(exist_ok=True)
+    (d / "index.html").write_text(html, encoding="utf-8")
+    if css is not None:
+        (d / "style.css").write_text(css, encoding="utf-8")
+    args = st.default_args(file=str(d / "index.html"), no_lookups=True)
+    return st.analyze(args.file, args)
+
+
+ENGLISH_BODY = "<p>" + "Plain English text about the city council and the weather this week. " * 5 + "</p>"
+
+
+def test_secondary_font_variable_is_not_a_global_default(tmp_path):
+    # Euronews-style: an Arabic font in --font-family-secondary on :root, body uses another var
+    rep = _page(tmp_path, f"<html lang='en'><head><link rel=stylesheet href=style.css></head><body>{ENGLISH_BODY}</body></html>",
+                ":root{--font-family-default: Inter, sans-serif; --font-family-secondary: 'Noto Naskh Arabic', var(--font-family-default)}"
+                "body{font-family: var(--font-family-default)}")
+    assert "font-default-first" not in keys(rep)
+
+
+def test_russian_foundry_font_is_weak(tmp_path):
+    # Newspack themes default to PT Serif (ParaType), free on Google Fonts
+    rep = _page(tmp_path, f"<html lang='en'><head><link rel=stylesheet href=style.css></head><body>{ENGLISH_BODY}</body></html>",
+                ":root{--newspack-theme-font-body: 'PT Serif', Georgia, serif} body{font-family: var(--newspack-theme-font-body)}")
+    assert all(v["level"] in (None, "WEAK") for v in rep["scorecard"])
+
+
+def test_soundcloud_is_not_dcloud(tmp_path):
+    rep = _page(tmp_path, f"<html lang='en'><body><div class='widget--soundcloud'></div>{ENGLISH_BODY}</body></html>")
+    assert not any("uni-app" in f["title"] for f in rep["findings"])
+
+
+def test_single_comment_is_not_strong(tmp_path):
+    rep = _page(tmp_path, f"<html lang='en'><body><!-- виджет --> {ENGLISH_BODY}</body></html>")
+    f = [x for x in rep["findings"] if x["key"] == "comments"]
+    assert f and f[0]["weight"] <= 4
+
+
+def test_regex_literal_in_minified_js_is_not_a_comment():
+    code = 'a.regex(/^\\/[^\\s]*$/,"Absolute paths must start with /"),b={ru:"Привет мир"}'
+    assert not any(st.region_for_text(c) for c in st.js_comments(code))
+
+
+def test_single_mixed_script_word_is_weak(tmp_path):
+    rep = _page(tmp_path, f"<html lang='en'><body><a>Pусский</a>{ENGLISH_BODY}</body></html>")
+    f = [x for x in rep["findings"] if x["key"] == "mixed-script"]
+    assert f and f[0]["weight"] <= 2
+
+
+def test_simplified_chinese_inside_japanese(tmp_path):
+    rep = _page(tmp_path, "<html lang='ja'><head><title>东京ビルダーズ</title></head><body>"
+                "<p>政治、経済、社会、国际、スポーツ、カルチャーのニュースをお届けします。东京の最新情報と日报。</p></body></html>")
+    f = [x for x in rep["findings"] if x["key"] == "simplified-in-ja"]
+    assert f and f[0]["region"] == "zh-Hans"
+
+
+def test_japanese_shared_forms_do_not_trigger(tmp_path):
+    # 国 会 学 体 are standard Japanese too
+    rep = _page(tmp_path, "<html lang='ja'><body><p>国会で学生の体力について議論されました。東京のニュースです。</p></body></html>")
+    assert "simplified-in-ja" not in keys(rep)
+
+
+def test_rtl_rules_are_language_scoped():
+    assert st.selector_scope("html[dir=rtl] body") == "lang"
+    assert st.selector_scope(".rtl .title") == "lang"
+
+
+def test_wayback_header_mapping(monkeypatch):
+    f = st.Fetcher()
+    f.wayback_ts = "20240101000000"
+
+    def fake(url):
+        r = st.Resp(url, status=200, content=b"<html></html>")
+        r.headers = {"content-type": "text/html", "server": "ia", "x-archive-orig-server": "Tengine",
+                     "x-archive-orig-content-security-policy": "frame-src v.qq.com"}
+        assert url.startswith("https://web.archive.org/web/20240101000000id_/")
+        return r
+    monkeypatch.setattr(f, "_get_remote", fake)
+    r = f.get("https://example.org/")
+    assert r.url == "https://example.org/"
+    assert r.headers["server"] == "Tengine"
+    assert "content-security-policy" in r.headers
+
+
+def test_presents_label():
+    assert st.presents_label("en", "fr-FR") == "French"
+    assert st.presents_label("en", "") == "English"
+    assert st.presents_label("ja", "ja") == "Japanese"
+
+
+def test_popular_latin_capable_regional_fonts_are_weak(tmp_path):
+    # Heebo (Hebrew) and Cairo (Arabic) are also widely used Latin fonts on Google Fonts
+    rep = _page(tmp_path, f"<html lang='en'><head><style>body{{font-family: Heebo, sans-serif}} h1{{font-family: Cairo, sans-serif}}</style></head><body>{ENGLISH_BODY}</body></html>")
+    assert "font-default-first" not in keys(rep)
+    assert all(v["level"] in (None, "WEAK") for v in rep["scorecard"])
+
+
+def test_japanese_dates_are_not_a_chinese_tell(tmp_path):
+    rep = _page(tmp_path, "<html lang='ja'><body><p>2024年3月12日、東京で会議が開かれました。ニュースをお届けします。</p></body></html>")
+    assert not any("date format" in f["title"] for f in rep["findings"])

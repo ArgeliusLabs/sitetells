@@ -5,3 +5,6 @@ __pycache__/
 *.md.out
 reports/
 !tests/fixtures/**
+
+# calibration raw output (large)
+calibration/results*/results.jsonl

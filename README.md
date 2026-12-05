@@ -61,6 +61,10 @@ python sitetells.py https://example.org --render
 # save reports
 python sitetells.py https://example.org --json report.json --md report.md
 
+# analyse an archived copy (dead or seized sites, or the earliest version of a live one)
+python sitetells.py https://example.org --wayback earliest
+python sitetells.py https://example.org --wayback 20240315
+
 # analyse a saved page (wget / SingleFile / "Save page as")
 python sitetells.py --file saved/index.html
 
@@ -71,6 +75,7 @@ python sitetells.py https://site-one.org https://site-two.org --json all.json
 | Option | What it does |
 |---|---|
 | `--crawl N` | Also analyse up to N same-site pages. Pages in a different language than the target are skipped and listed, so a site's Chinese section doesn't get counted against its English section. |
+| `--wayback WHEN` | Analyse an archived copy from the Wayback Machine: `YYYYMMDD` (closest snapshot), `earliest`, or `latest`. Dead and seized sites can still be analysed, and early snapshots often still have template leftovers that got cleaned up later. Archived response headers are mapped back, so CSP and server headers still get checked. |
 | `--render` | Headless Chromium. Measures the rendered fonts with the DevTools protocol and measures the width of `’` in the page's real font. Needs Playwright. |
 | `--no-lookups` | Skip DNS, ipinfo.io and RDAP. Use this when you don't want any requests going anywhere except the target. |
 | `--accept-language` | Default `en-US,en;q=0.9`. Some sites serve different content by language, so try `zh-CN` too. |
@@ -107,6 +112,18 @@ TIMING
 ```
 
 Every finding prints a plain-English explanation of what it means and why it matters, so the report is usable by someone who doesn't know what a font stack is.
+
+## How well does it work?
+
+It's been calibrated against 300+ influence-operation domains that governments, research labs and platforms have publicly attributed (Citizen Lab, US DOJ, VIGINUM, OpenAI, Recorded Future), plus openly state-run outlets and two control groups. The full method, sources and results are in [CALIBRATION.md](CALIBRATION.md).
+
+The short version: it's precise, not sensitive.
+
+- It found the build environment on 7 of 8 openly state-run outlets (CGTN, Xinhua, Global Times, TASS, Sputnik...).
+- It produced zero false positives on the control sites, including heavily multilingual ones like VOA, RFA, the UN and Euronews.
+- It misses professional operations built on stock tooling. On PAPERWALL's 100+ live sites, which run commercial WordPress themes, it mostly found nothing beyond a few weak content tells. When the builders didn't write the code, the code has nothing to give away.
+
+So a STRONG or MODERATE result is worth taking seriously, and a clean result doesn't mean a site is clean. Custom-built sites leak a lot more than ones built on commercial themes.
 
 ## Reading the scores
 
@@ -173,6 +190,16 @@ Timing
 ## Adding signatures
 
 Everything the tool "knows" lives in `signatures.py`: fonts, hosts, headers, frameworks, meta tags, registration markers, time zones, pinyin and transliteration word lists, registrars, ASNs. Adding a line there is the easiest way to make the tool smarter. Pull requests welcome, especially for regions and services I haven't covered well yet.
+
+## Calibration
+
+```bash
+python calibration/calibrate.py               # live sites, archived copies for dead ones
+python calibration/calibrate.py --mode live
+python calibration/calibrate.py --campaign PAPERWALL
+```
+
+See [CALIBRATION.md](CALIBRATION.md). If you know of other publicly attributed sites, add them to `calibration/domains.csv` with the source.
 
 ## Tests
 

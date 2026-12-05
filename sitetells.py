@@ -152,6 +152,22 @@ def label(region: Optional[str]) -> str:
     return S.REGION_LABELS.get(region, region)
 
 
+LATIN_LANGS = {"en": "English", "fr": "French", "de": "German", "es": "Spanish", "it": "Italian",
+               "pt": "Portuguese", "nl": "Dutch", "pl": "Polish", "sv": "Swedish", "fi": "Finnish",
+               "da": "Danish", "no": "Norwegian", "nb": "Norwegian", "cs": "Czech", "sk": "Slovak",
+               "ro": "Romanian", "hu": "Hungarian", "tr": "Turkish", "vi": "Vietnamese",
+               "id": "Indonesian", "ms": "Malay", "tl": "Tagalog", "hr": "Croatian", "sl": "Slovenian",
+               "lt": "Lithuanian", "lv": "Latvian", "et": "Estonian", "sq": "Albanian", "ca": "Catalan",
+               "tk": "Turkmen", "uz": "Uzbek", "az": "Azerbaijani", "sw": "Swahili"}
+
+
+def presents_label(content_region: str, html_lang: str = "") -> str:
+    if content_region == "en":
+        base = (html_lang or "en").lower().replace("_", "-").split("-")[0]
+        return LATIN_LANGS.get(base, "Latin-script language")
+    return label(content_region)
+
+
 def lang_to_region(code: Optional[str]) -> Optional[str]:
     if not code:
         return None
@@ -250,10 +266,19 @@ class Fetcher:
         self.s.verify = not insecure
         self.cache = {}
         self.log = []
+        self.wayback_ts = None  # when set, every http(s) fetch goes through the Wayback Machine
 
     def get(self, url: str) -> Resp:
         if url in self.cache:
             return self.cache[url]
+        if self.wayback_ts and re.match(r"https?://", url) and "archive.org" not in url:
+            r = self._get_remote(f"https://web.archive.org/web/{self.wayback_ts}id_/{url}")
+            r.url = url
+            orig = {k[len("x-archive-orig-"):]: v for k, v in r.headers.items() if k.startswith("x-archive-orig-")}
+            if orig:
+                r.headers = {**orig, "content-type": r.headers.get("content-type", orig.get("content-type", ""))}
+            self.cache[url] = r
+            return r
         r = Resp(url)
         try:
             if url.startswith("file://") or (self.local_root and not re.match(r"https?://", url)):
@@ -270,22 +295,43 @@ class Fetcher:
             elif not self.allow_remote:
                 r.error = "remote fetching disabled"
             else:
-                resp = self.s.get(url, timeout=self.timeout, stream=True, allow_redirects=True)
-                r.status = resp.status_code
-                r.headers = {k.lower(): v for k, v in resp.headers.items()}
-                r.url = resp.url
-                chunks, total = [], 0
-                for chunk in resp.iter_content(65536):
-                    chunks.append(chunk)
-                    total += len(chunk)
-                    if total > self.max_bytes:
-                        break
-                r.content = b"".join(chunks)
+                r = self._get_remote(url)
         except Exception as e:  # noqa: BLE001
             r.error = f"{type(e).__name__}: {e}"
         self.log.append((url, r.status, r.error))
         self.cache[url] = r
         return r
+
+    def _get_remote(self, url: str) -> Resp:
+        r = Resp(url)
+        try:
+            resp = self.s.get(url, timeout=self.timeout, stream=True, allow_redirects=True)
+            r.status = resp.status_code
+            r.headers = {k.lower(): v for k, v in resp.headers.items()}
+            r.url = resp.url
+            chunks, total = [], 0
+            for chunk in resp.iter_content(65536):
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > self.max_bytes:
+                    break
+            r.content = b"".join(chunks)
+        except Exception as e:  # noqa: BLE001
+            r.error = f"{type(e).__name__}: {e}"
+        return r
+
+
+def wayback_lookup(url: str, timestamp: str = "") -> Optional[str]:
+    """Closest Wayback snapshot timestamp for url (optionally near YYYYMMDD[hhmmss])."""
+    q = f"https://archive.org/wayback/available?url={url}" + (f"&timestamp={timestamp}" if timestamp else "")
+    try:
+        d = requests.get(q, timeout=30, headers={"User-Agent": f"sitetells/{__version__}"}).json()
+        snap = (d.get("archived_snapshots") or {}).get("closest") or {}
+        if snap.get("available") and str(snap.get("status", "200")).startswith(("2", "3")):
+            return snap.get("timestamp")
+    except (requests.RequestException, ValueError):
+        pass
+    return None
 
 
 @dataclass
@@ -622,7 +668,7 @@ GLOBAL_SEL = re.compile(r"^(:root|html|body|\*|:host)(\s*[>\s]\s*(html|body|\*))
 
 def selector_scope(sel: str) -> str:
     s = sel.lower()
-    if ":lang(" in s or "[lang" in s or "lang=" in s:
+    if ":lang(" in s or "[lang" in s or "lang=" in s or "[dir" in s or ":dir(" in s or re.search(r"\.rtl\b", s):
         return "lang"
     for part in s.split(","):
         p = re.sub(r"::?(before|after|selection|placeholder)", "", part).strip()
@@ -709,6 +755,13 @@ def analyze_fonts(page: Page, F: Findings, content_region: str, info: dict):
         for tag in page.soup.find_all("font", face=True):
             inline.append([normalize_family(x) for x in tag["face"].split(",")])
 
+    # which font variables are actually used by global (html/body/:root) rules
+    global_vars = set()
+    for lbl, sel, kind, fams in stacks:
+        if not kind.startswith("var:") and selector_scope(sel) == "global":
+            global_vars.update(f[4:-1].lower() for f in fams if f.lower().startswith("var("))
+    base_name = re.compile(r"(body|base|default|main|primary|text|sans|copy|root|ui)\b|^--font(-family)?$", re.I)
+
     info["font_stacks"] = []
     seen_stacks = set()
     for lbl, sel, kind, fams in stacks:
@@ -718,6 +771,10 @@ def analyze_fonts(page: Page, F: Findings, content_region: str, info: dict):
         seen_stacks.add(key)
         c = classify_stack(fams)
         scope = selector_scope(sel)
+        if kind.startswith("var:") and scope == "global":
+            vname = kind[4:].lower()
+            if vname not in global_vars and not base_name.search(vname):
+                scope = "component"  # e.g. --font-family-secondary: defined globally, used locally
         where = f"{sel}" + (f" ({kind[4:]})" if kind.startswith("var:") else "")
         entry = {"where": where, "source": lbl, "stack": fams, "scope": scope}
         if c:
@@ -728,6 +785,16 @@ def analyze_fonts(page: Page, F: Findings, content_region: str, info: dict):
                 info["font_stacks"].append(entry)
                 continue
             ev = f"{where} → {', '.join(fams[:6])}"
+            if (reg in S.LATIN_CAPABLE_FONT_REGIONS or font.lower() in S.LATIN_CAPABLE_FONTS) and not has_nonlatin(font):
+                if not latin_before and scope in ("global", "component"):
+                    F.add("font-foundry", "build", reg, 2 if scope == "global" else 1,
+                          f"Uses a font from a {label(reg)}-market foundry ({font})",
+                          "These fonts draw Latin text natively and plenty of Western designers use "
+                          "them (PT Serif and PT Sans are free on Google Fonts), so this is weak on "
+                          "its own. It counts for more alongside other tells.", [ev])
+                    entry["verdict"] = "regional-foundry font (weak)"
+                info["font_stacks"].append(entry)
+                continue
             if has_nonlatin(font):
                 F.add("font-native-name", "build", reg, 7,
                       f"Font named in {label(reg)} characters ('{font}')",
@@ -870,6 +937,7 @@ def analyze_language(page: Page, F: Findings, info: dict) -> str:
     counts = script_counts(vis)
     total = sum(counts.values()) or 1
     info["html_lang"] = html_lang
+    info["page_title"] = clip(soup.title.get_text(" "), 120) if soup.title else ""
     info["visible_scripts"] = {k: round(v / total, 3) for k, v in counts.most_common(6)}
     vis_region = region_for_text(vis, counts) if counts.get("latin", 0) / total < 0.5 else "latin"
     lang_region = lang_to_region(html_lang)
@@ -946,6 +1014,31 @@ def analyze_language(page: Page, F: Findings, info: dict) -> str:
 
 FULLWIDTH = "，。、；：？！（）【】《》「」『』〔〕　～"
 
+# Simplified forms that Japanese shinjitai also uses, so they prove nothing on a Japanese page
+JA_SHARED = set("国会学体来点与万区写")
+
+
+def cross_script_check(soup, vis: str, F: Findings, content_region: str):
+    """Simplified-only Chinese characters inside Japanese, Korean or Traditional Chinese text."""
+    title = soup.title.get_text(" ") if soup.title else ""
+    metas = " ".join(m.get("content", "") for m in soup.find_all("meta", content=True))
+    text = title + " " + metas + " " + vis
+    skip = JA_SHARED if content_region == "ja" else set()
+    hits = Counter(ch for ch in text if ch in S.SIMPLIFIED_ONLY and ch not in skip)
+    if not hits:
+        return
+    examples = []
+    for ch in list(hits)[:6]:
+        i = text.find(ch)
+        examples.append(f"'{ch}' in: {clip(text[max(0, i - 10): i + 10], 30)}")
+    lang = {"ja": "Japanese", "ko": "Korean", "zh-Hant": "Traditional Chinese"}[content_region]
+    distinct = len(hits)
+    F.add("simplified-in-" + content_region, "content", "zh-Hans", 7 if distinct >= 3 else 4,
+          f"Simplified Chinese characters inside {lang} text ({distinct} distinct)",
+          f"{lang} doesn't use these character forms (Japanese writes 東 and 報, not 东 and 报). "
+          "They show up when someone working in Simplified Chinese writes, machine-converts or "
+          "pastes the text. Few native writers would produce them.", examples)
+
 
 def analyze_text(page: Page, F: Findings, content_region: str, info: dict):
     soup = page.soup
@@ -957,12 +1050,16 @@ def analyze_text(page: Page, F: Findings, content_region: str, info: dict):
         for m in re.finditer(rx, html_text):
             if reg == content_region and tier == "content":
                 continue
+            if "date format" in note and content_region in ("ja", "zh-Hans", "zh-Hant", "ko"):
+                continue  # YYYY年M月D日 is native in Japanese and Chinese
             F.add("marker:" + note, tier, reg, w, note,
                   "Registration and legal identifiers are about as close to a smoking gun as "
                   "public web data gets." if tier == "infra" else
                   "Date written in a CJK convention.", [clip(html_text[max(0, m.start() - 30):m.end() + 30], 90)])
             break
 
+    if content_region in ("ja", "ko", "zh-Hant"):
+        cross_script_check(soup, vis, F, content_region)
     if content_region != "en":
         return
 
@@ -988,7 +1085,9 @@ def analyze_text(page: Page, F: Findings, content_region: str, info: dict):
         if sc.get("latin") and (sc.get("cyrillic") or sc.get("greek")):
             mixed.append(w)
     if mixed:
-        F.add("mixed-script", "content", "ru", 5, f"Words mixing Latin and Cyrillic/Greek letters ({len(mixed)})",
+        mixed_u = list(dict.fromkeys(mixed))
+        F.add("mixed-script", "content", "ru", 5 if len(mixed_u) >= 3 else 2,
+              f"Words mixing Latin and Cyrillic/Greek letters ({len(mixed_u)})",
               "A Cyrillic 'а' or 'с' inside an English word either comes from someone typing on a "
               "Russian-layout keyboard, or is deliberate homoglyph substitution to dodge keyword "
               "filters. Both are worth knowing.", [repr(w) for w in list(dict.fromkeys(mixed))[:6]])
@@ -1032,10 +1131,14 @@ def analyze_text(page: Page, F: Findings, content_region: str, info: dict):
 # Comments, data layer, code strings, source maps, identifiers
 # ---------------------------------------------------------------------------
 def js_comments(code: str):
-    for m in re.finditer(r"/\*[\s\S]*?\*/", code):
+    for m in re.finditer(r"/\*[\s\S]{0,2000}?\*/", code):
         yield m.group(0)[2:-2]
-    for m in re.finditer(r"(?<![:\"'\\/=\w])//([^\n]*)", code):
-        yield m.group(1)
+    for m in re.finditer(r"(?<![:\"'\\/=\w(,\[!&|?])//([^\n]{0,300})(?:\n|$)", code):
+        yield m.group(1)  # longer "comments" are almost always regex literals in minified code
+
+
+VENDOR_PATH = re.compile(r"/(wp-content/plugins|wp-includes|node_modules|vendors?|bower_components|"
+                         r"libs?|third[-_]?party|assets/vendor|cdn-cgi)/|jquery|bootstrap|\.bundle\.min\.", re.I)
 
 
 def analyze_comments(page: Page, F: Findings, content_region: str):
@@ -1044,13 +1147,15 @@ def analyze_comments(page: Page, F: Findings, content_region: str):
         for c in page.soup.find_all(string=lambda x: isinstance(x, Comment)):
             items.append(("HTML comment", str(c), 8))
     for lbl, text, fp in page.css:
-        if fp:
-            for m in re.finditer(r"/\*([\s\S]*?)\*/", text):
+        if fp and not VENDOR_PATH.search(lbl):
+            for m in re.finditer(r"/\*([\s\S]{0,2000}?)\*/", text):
                 items.append((f"CSS comment ({clip(lbl, 50)})", m.group(1), 8))
     for code in page.scripts_inline:
         for c in js_comments(code):
             items.append(("inline JS comment", c, 6))
     for u, code, fp, _ in page.scripts_ext:
+        if VENDOR_PATH.search(u):
+            continue  # plugin / library code was written by someone else
         for c in js_comments(code):
             items.append((f"JS comment ({clip(u, 50)})", c, 6))
     by = defaultdict(list)
@@ -1060,6 +1165,10 @@ def analyze_comments(page: Page, F: Findings, content_region: str):
         if reg and reg != content_region:
             by[reg].append(f"{where}: {clip(text, 70)}")
             wmax[reg] = max(wmax[reg], w)
+    for reg in list(wmax):
+        # one comment is thin evidence (an embedded widget, a pasted snippet); several are not
+        if len(by[reg]) < 2:
+            wmax[reg] = 4 if wmax[reg] == 8 else 3
     for reg, ev in by.items():
         F.add("comments", "build", reg, wmax[reg], f"Developer comments written in {label(reg)} ({len(ev)})",
               "People write code comments in the language they think in. Comments in the site's "
@@ -1304,6 +1413,8 @@ def analyze_infra(page: Page, F: Findings, content_region: str, info: dict):
     site = reg_domain(page.host) if page.host else ""
     third = defaultdict(set)
     for u, how in page.resource_urls:
+        if how.startswith(("<a ", "<area ")) or how in ("<meta og:url>",):
+            continue  # a plain link to another site isn't a service the site uses
         h = (urlparse(u).hostname or "").lower()
         if h and reg_domain(h) != site:
             third[h].add(how)
@@ -1321,11 +1432,18 @@ def analyze_infra(page: Page, F: Findings, content_region: str, info: dict):
                           "by whoever runs the site, even if nothing on this page loads it yet.",
                           [f"{how}: {host}"])
                 else:
-                    F.add("host:" + desc, "infra", reg, w, f"Uses {desc}",
-                          "Third-party services are picked by whoever builds and runs the site. "
-                          "Region-specific analytics, CDNs and widgets reflect the tools that "
-                          "team is used to (or that work from where they sit).",
-                          [f"{host} ({', '.join(sorted(how))[:60]})" if isinstance(how, set) else f"{host} ({how})"])
+                    hows = how if isinstance(how, set) else {how}
+                    ev = [f"{host} ({', '.join(sorted(hows))[:60]})"]
+                    if all(re.search(r"<img|srcset|og:image|twitter:image|poster|data-src|data-bg|data-original|data-lazy|background", h) for h in hows):
+                        F.add("img:" + desc, "infra", reg, max(1, w - 3), f"Hotlinks images from {desc}",
+                              "Images loaded straight from a regional site usually mean articles "
+                              "were copied from there. That points at the content source, not at "
+                              "who runs this site, so it's weighted low.", ev)
+                    else:
+                        F.add("host:" + desc, "infra", reg, w, f"Uses {desc}",
+                              "Third-party services are picked by whoever builds and runs the site. "
+                              "Region-specific analytics, CDNs and widgets reflect the tools that "
+                              "team is used to (or that work from where they sit).", ev)
                 return
         for tld, (reg, w) in S.TLDS.items():
             if host.endswith(tld) and reg != content_region and not csp:
@@ -1336,7 +1454,8 @@ def analyze_infra(page: Page, F: Findings, content_region: str, info: dict):
     for h, how in third.items():
         check(h, "https://" + h, how)
     for u, how in page.resource_urls:
-        hh = (urlparse(u).hostname or "").lower()
+        if how.startswith(("<a ", "<area ")):
+            continue
         for pat, reg, w, desc in S.HOSTS:
             if "." not in pat and pat in u.lower() and reg != content_region:
                 F.add("host:" + desc, "infra", reg, w, f"Uses {desc}", "URL pattern match.", [clip(u, 80)])
@@ -1538,9 +1657,9 @@ def score(F: Findings, content_region: str):
     return verdicts
 
 
-def bottom_line(verdicts, content_region):
+def bottom_line(verdicts, content_region, html_lang=""):
     lines = []
-    pres = "English" if content_region == "en" else label(content_region)
+    pres = presents_label(content_region, html_lang)
     serious = [v for v in verdicts if v["level"] in ("STRONG", "MODERATE")]
     zh = [v for v in verdicts if v["region"] in ("zh-Hans", "zh-Hant") and (v["build"] or v["content"])]
     if len(zh) == 2:
@@ -1594,7 +1713,7 @@ def build_report(target, page, F, verdicts, content_region, info, fetched_at, ar
         "accept_language": args.accept_language,
         "page_language": {"html_lang": info.get("html_lang"), "content_region": content_region,
                           "visible_scripts": info.get("visible_scripts")},
-        "bottom_line": bottom_line(verdicts, content_region),
+        "bottom_line": bottom_line(verdicts, content_region, info.get("html_lang") or ""),
         "scorecard": verdicts,
         "findings": [asdict(f) for f in F.all()],
         "details": {k: v for k, v in info.items() if k not in ("html_lang", "visible_scripts", "content_region")},
@@ -1619,7 +1738,9 @@ def print_report(rep, verbose=False):
     pl = rep["page_language"]
     scripts = ", ".join(f"{k} {int(v * 100)}%" for k, v in (pl.get("visible_scripts") or {}).items())
     w(f"  page language html lang=\"{pl.get('html_lang') or ''}\"; visible text: {scripts}")
-    w(f"  presents as   {label(pl['content_region'])}")
+    w(f"  presents as   {presents_label(pl['content_region'], pl.get('html_lang') or '')}")
+    if rep["details"].get("wayback_snapshot"):
+        w(f"  WAYBACK       archived snapshot {rep['details']['wayback_snapshot']} (hosting lookups skipped)")
     if rep["errors"]:
         w(C.w("33", f"  errors        {len(rep['errors'])} (see JSON)"))
     w("")
@@ -1711,7 +1832,7 @@ def print_report(rep, verbose=False):
 def markdown_report(rep) -> str:
     out = [f"# sitetells report: {rep['target']}", "",
            f"- Final URL: {rep['final_url']}", f"- Fetched: {rep['fetched_at_utc']}",
-           f"- html lang: `{rep['page_language'].get('html_lang') or ''}`; presents as {label(rep['page_language']['content_region'])}",
+           f"- html lang: `{rep['page_language'].get('html_lang') or ''}`; presents as {presents_label(rep['page_language']['content_region'], rep['page_language'].get('html_lang') or '')}",
            "", "## Bottom line", ""]
     out += [f"- {ln}" for ln in rep["bottom_line"]]
     if rep["scorecard"]:
@@ -1769,9 +1890,20 @@ def analyze(target: str, args) -> dict:
     fetcher = Fetcher(timeout=args.timeout, ua=args.ua, accept_language=args.accept_language,
                       insecure=args.insecure, allow_remote=not (is_file and not args.fetch_remote))
     fetched_at = dt.datetime.now(dt.timezone.utc)
+    info: dict = {}
+    wb = getattr(args, "wayback", None)
+    if wb and not is_file:
+        tgt = target if re.match(r"https?://", target) else "https://" + target
+        ts = wayback_lookup(tgt, "" if wb == "latest" else ("19960101" if wb == "earliest" else wb))
+        if not ts:
+            page = Page(target=target, errors=[f"no Wayback snapshot found for {tgt}"])
+            return build_report(target, page, Findings(), [], "en", info, fetched_at, args)
+        fetcher.wayback_ts = ts
+        info["wayback_snapshot"] = ts
+        fetched_at = dt.datetime.strptime(ts[:14].ljust(14, "0"), "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
+        args.no_lookups = True  # today's DNS/hosting says nothing about the archived site
     page = collect(target, fetcher, max_assets=args.max_assets, probe_maps=args.probe_maps, is_file=is_file)
     F = Findings()
-    info: dict = {}
     if page.soup is None:
         return build_report(target, page, F, [], "en", info, fetched_at, args)
     if args.render and not is_file:
@@ -1835,6 +1967,10 @@ def build_parser():
                     help="also analyse up to N same-site pages linked from the target (favours "
                          "pages that look like it, e.g. other /article/ pages); merges findings "
                          "and gives the timing analysis more data")
+    ap.add_argument("--wayback", metavar="WHEN",
+                    help="analyse an archived copy from the Wayback Machine instead of the live site: "
+                         "YYYYMMDD (closest snapshot to that date), 'earliest', or 'latest'. Early "
+                         "snapshots often still have template leftovers that were cleaned up later")
     ap.add_argument("--render", action="store_true",
                     help="also load the page in headless Chromium (Playwright) to measure the fonts "
                          "actually used and whether quotes render full-width")
