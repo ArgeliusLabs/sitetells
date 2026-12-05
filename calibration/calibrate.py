@@ -139,6 +139,9 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     ap.add_argument("--wayback-concurrency", type=int, default=2,
                     help="max simultaneous requests to archive.org across all workers (default 2)")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the sites already finished in --out and only run the rest "
+                         "(results are saved after every site, so an interrupted run loses nothing)")
     ap.add_argument("--retry-from", help="a previous results.csv: only re-run rows that were "
                                          "archive_error or error there")
     args = ap.parse_args()
@@ -156,9 +159,23 @@ def main():
     if args.limit:
         rows = rows[: args.limit]
     os.makedirs(args.out, exist_ok=True)
+    cols = list(rows[0].keys()) + ["source_used", "status", "status_note", "presents_as", "expected_level",
+                                   "top_foreign", "outcome", "finding_keys"]
+    partial_path = os.path.join(args.out, "results.partial.csv")
+    jsonl_path = os.path.join(args.out, "results.jsonl")
+    done = []
+    if args.resume and os.path.exists(partial_path):
+        done = list(csv.DictReader(open(partial_path, encoding="utf-8")))
+        finished = {r["domain"] for r in done}
+        rows = [r for r in rows if r["domain"] not in finished]
+        print(f"resuming: {len(finished)} already done", file=sys.stderr)
+    else:
+        with open(partial_path, "w", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=cols).writeheader()
+        open(jsonl_path, "w").close()
     print(f"calibrating {len(rows)} domains, mode={args.mode}, workers={args.workers}", file=sys.stderr)
 
-    results = []
+    results = [(r, None) for r in done]
     t0 = time.time()
     with cf.ThreadPoolExecutor(args.workers) as ex:
         futs = {ex.submit(run_one, r, args.mode, args.timeout, args.max_assets): r for r in rows}
@@ -179,19 +196,18 @@ def main():
                 "finding_keys": ";".join(sorted({f["key"] + "@" + f["region"] for f in rep.get("findings", [])})) if rep else "",
             })
             results.append((res, rep))
+            with open(partial_path, "a", newline="", encoding="utf-8") as f:  # save as we go
+                csv.DictWriter(f, fieldnames=cols).writerow({k: res.get(k, "") for k in cols})
+            with open(jsonl_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"row": res, "report": rep}, ensure_ascii=False, default=str) + "\n")
             print(f"[{i}/{len(rows)}] {row['domain']:32} {status:10} {res['outcome']:15} {res['top_foreign']}",
                   file=sys.stderr)
 
-    cols = list(rows[0].keys()) + ["source_used", "status", "status_note", "presents_as", "expected_level",
-                                   "top_foreign", "outcome", "finding_keys"]
     with open(os.path.join(args.out, "results.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         for res, _ in sorted(results, key=lambda x: (x[0]["group"], x[0]["campaign"], x[0]["domain"])):
             w.writerow({k: res.get(k, "") for k in cols})
-    with open(os.path.join(args.out, "results.jsonl"), "w", encoding="utf-8") as f:
-        for res, rep in results:
-            f.write(json.dumps({"row": res, "report": rep}, ensure_ascii=False, default=str) + "\n")
     summary = summarize([r for r, _ in results], args, time.time() - t0)
     with open(os.path.join(args.out, "summary.md"), "w", encoding="utf-8") as f:
         f.write(summary)
