@@ -93,7 +93,7 @@ _add_fonts("zh-Hans", "Simplified Chinese web/UI font", [
     "Yuppy SC", "LiSu", "YouYuan", "STZhongsong", "STCaiyun", "STHupo",
     "STLiti", "STXingkai", "STXinwei",
     # Chinese-character names, as Chinese developers often write them
-    "微软雅黑", "宋体", "新宋体", "黑体", "楷体", "仿宋", "等线", "苹方",
+    "微软雅黑", "宋体", "文泉驿正黑", "文泉驿微米黑", "新宋体", "黑体", "楷体", "仿宋", "等线", "苹方",
     "苹方-简", "华文黑体", "华文细黑", "华文宋体", "华文楷体", "思源黑体",
     "思源宋体", "冬青黑体", "幼圆", "隶书", "方正兰亭黑", "阿里巴巴普惠体",
 ])
@@ -107,7 +107,7 @@ _add_fonts("zh-Hant", "Traditional Chinese web/UI font", [
     "MingLiU_HKSCS", "PMingLiU-ExtB", "DFKai-SB", "BiauKai", "Songti TC",
     "Kaiti TC", "Hiragino Sans CNS", "Apple LiGothic", "Apple LiSung",
     "jf-openhuninn", "GenSenRounded",
-    "微軟正黑體", "新細明體", "細明體", "標楷體", "蘋方", "儷黑 Pro",
+    "微軟正黑體", "新細明體", "文泉驛正黑", "文泉驛微米黑", "細明體", "標楷體", "蘋方", "儷黑 Pro",
     "思源黑體", "源樣黑體",
 ])
 
@@ -197,6 +197,21 @@ _add_fonts("vi", "Vietnamese-focused web font", [
     "Be Vietnam Pro", "Be Vietnam", "Lexend Deca Vietnamese", "SVN-Gilroy",
     "Mulish Vietnamese",
 ])
+
+# Regions whose fonts draw Latin text natively and are widely used outside that region
+# (PT Serif, Gilroy, Be Vietnam Pro...). Putting one first says much less than putting a CJK,
+# Arabic or Thai font first, so these get capped weights.
+LATIN_CAPABLE_FONT_REGIONS = {"ru", "vi"}
+
+# Individual fonts from other regions that are also popular Latin fonts on Google Fonts.
+LATIN_CAPABLE_FONTS = {
+    "heebo", "assistant", "frank ruhl libre", "secular one", "rubik hebrew", "open sans hebrew",
+    "varela round hebrew", "arimo hebrew", "cairo", "tajawal", "almarai", "readex pro",
+    "alexandria", "changa", "el messiri", "mada", "kanit", "prompt", "sarabun", "mitr",
+    "chakra petch", "bai jamjuree", "k2d", "krub", "niramit", "taviraj", "trirong", "pridi",
+    "anuphan", "ibm plex sans thai", "ibm plex sans arabic", "ibm plex sans kr", "m plus 1p",
+    "m plus rounded 1c", "kosugi maru", "be vietnam pro",
+}
 
 # Fonts that render Latin text and are neutral. Used to decide whether a
 # regional font comes first in a stack or is just a fallback.
@@ -501,41 +516,41 @@ HEADERS = [
 # (regex, region, weight, tier, note)
 # tier "build" = says something about who built it
 FRAMEWORKS = [
-    (r"/dede/|dedecms|dedeajax", "zh-Hans", 8, "build", "DedeCMS (Chinese CMS)"),
-    (r"discuz|static/js/common\.js\?.*discuz|forum\.php\?mod=", "zh-Hans", 7, "build", "Discuz! forum (Chinese)"),
-    (r"phpcms", "zh-Hans", 8, "build", "PHPCMS (Chinese CMS)"),
-    (r"empirecms|/e/data/|/e/extend/", "zh-Hans", 7, "build", "EmpireCMS (Chinese)"),
-    (r"ecshop", "zh-Hans", 7, "build", "ECShop (Chinese e-commerce)"),
-    (r"thinkphp|think_template|__STATIC__", "zh-Hans", 6, "build", "ThinkPHP (Chinese PHP framework)"),
-    (r"pbootcms", "zh-Hans", 8, "build", "PbootCMS (Chinese)"),
-    (r"metinfo", "zh-Hans", 8, "build", "MetInfo (Chinese CMS)"),
-    (r"zblog|zb_system|zb_users", "zh-Hans", 7, "build", "Z-BlogPHP (Chinese)"),
-    (r"typecho", "zh-Hans", 4, "build", "Typecho (Chinese-developed blog engine, used abroad too)"),
-    (r"fastadmin", "zh-Hans", 7, "build", "FastAdmin (Chinese admin framework)"),
-    (r"ruoyi", "zh-Hans", 7, "build", "RuoYi (Chinese admin framework)"),
-    (r"jeecg", "zh-Hans", 7, "build", "JeecgBoot (Chinese low-code)"),
-    (r"layui", "zh-Hans", 6, "build", "Layui (UI kit used almost only by Chinese devs)"),
-    (r"uni-app|uniapp|dcloud", "zh-Hans", 6, "build", "uni-app (Chinese cross-platform framework)"),
+    (r"/dede/|\bdedecms\b|\bdedeajax\b", "zh-Hans", 8, "build", "DedeCMS (Chinese CMS)"),
+    (r"\bdiscuz\b|forum\.php\?mod=", "zh-Hans", 7, "build", "Discuz! forum (Chinese)"),
+    (r"\bphpcms\b", "zh-Hans", 8, "build", "PHPCMS (Chinese CMS)"),
+    (r"\bempirecms\b|/e/data/|/e/extend/", "zh-Hans", 7, "build", "EmpireCMS (Chinese)"),
+    (r"\becshop\b", "zh-Hans", 7, "build", "ECShop (Chinese e-commerce)"),
+    (r"\bthinkphp\b|\bthink_template\b", "zh-Hans", 6, "build", "ThinkPHP (Chinese PHP framework)"),
+    (r"\bpbootcms\b", "zh-Hans", 8, "build", "PbootCMS (Chinese)"),
+    (r"\bmetinfo\b", "zh-Hans", 8, "build", "MetInfo (Chinese CMS)"),
+    (r"\bzblog\b|/zb_system/|/zb_users/", "zh-Hans", 7, "build", "Z-BlogPHP (Chinese)"),
+    (r"\btypecho\b", "zh-Hans", 4, "build", "Typecho (Chinese-developed blog engine, used abroad too)"),
+    (r"\bfastadmin\b", "zh-Hans", 7, "build", "FastAdmin (Chinese admin framework)"),
+    (r"\bruoyi\b", "zh-Hans", 7, "build", "RuoYi (Chinese admin framework)"),
+    (r"\bjeecg\b", "zh-Hans", 7, "build", "JeecgBoot (Chinese low-code)"),
+    (r"\blayui\b", "zh-Hans", 6, "build", "Layui (UI kit used almost only by Chinese devs)"),
+    (r"\buni-app\b|\buniapp\b|dcloud\.net\.cn|\bdcloudio\b", "zh-Hans", 6, "build", "uni-app (Chinese cross-platform framework)"),
     (r"\bvant\b|vant\.min|/vant@", "zh-Hans", 4, "build", "Vant UI (Youzan)"),
     (r"element-ui|element-plus|\bel-button\b|\bel-dialog\b", "zh-Hans", 3, "build", "Element UI (Eleme; common in China, used abroad)"),
-    (r"iview|view-design|ivu-", "zh-Hans", 4, "build", "iView / ViewDesign (Chinese UI kit)"),
-    (r"arco-design|arco-btn", "zh-Hans", 4, "build", "Arco Design (ByteDance)"),
+    (r"\biview\b|\bview-design\b|\bivu-[a-z]", "zh-Hans", 4, "build", "iView / ViewDesign (Chinese UI kit)"),
+    (r"\barco-design\b|\barco-btn\b", "zh-Hans", 4, "build", "Arco Design (ByteDance)"),
     (r"tdesign|\bt-button\b", "zh-Hans", 4, "build", "TDesign (Tencent)"),
     (r"\bantd\b|ant-design|ant-btn", "zh-Hans", 1, "build", "Ant Design (Alibaba; used worldwide, weak)"),
-    (r"umijs|/umi\.|__umi", "zh-Hans", 4, "build", "UmiJS (Alibaba)"),
-    (r"amis\.(min\.)?js|baidu/amis", "zh-Hans", 5, "build", "amis (Baidu low-code)"),
-    (r"halo-theme|/themes/halo|halo\.run", "zh-Hans", 5, "build", "Halo blog (Chinese)"),
+    (r"\bumijs\b|/umi\.[0-9a-f]*\.?js|\b__umi\b", "zh-Hans", 4, "build", "UmiJS (Alibaba)"),
+    (r"\bamis\.(min\.)?js\b|baidu/amis", "zh-Hans", 5, "build", "amis (Baidu low-code)"),
+    (r"\bhalo-theme\b|/themes/halo/|\bhalo\.run\b", "zh-Hans", 5, "build", "Halo blog (Chinese)"),
     (r"wordpress.*wp-china-yes|wp-china-yes", "zh-Hans", 8, "build", "WP-China-Yes plugin (WordPress for mainland China)"),
-    (r"/bitrix/|bx-panel|BX\.message|bitrix_sessid", "ru", 8, "build", "1C-Bitrix (Russian CMS)"),
-    (r"tildacdn|t-records|tilda-", "ru", 5, "build", "Tilda site builder (Russian-founded)"),
-    (r"datalife engine|dle_root|engine/classes", "ru", 7, "build", "DataLife Engine (Russian CMS)"),
-    (r"instantcms", "ru", 7, "build", "InstantCMS (Russian)"),
-    (r"umi\.cms|umi-cms", "ru", 7, "build", "UMI.CMS (Russian)"),
+    (r"/bitrix/|\bbx-panel\b|\bBX\.message\b|\bbitrix_sessid\b", "ru", 8, "build", "1C-Bitrix (Russian CMS)"),
+    (r"\btildacdn\b|\bt-records\b|\btilda-[a-z]", "ru", 5, "build", "Tilda site builder (Russian-founded)"),
+    (r"datalife engine|\bvar dle_root\b|/engine/classes/", "ru", 7, "build", "DataLife Engine (Russian CMS)"),
+    (r"\binstantcms\b", "ru", 7, "build", "InstantCMS (Russian)"),
+    (r"\bumi\.cms\b|\bumi-cms\b", "ru", 7, "build", "UMI.CMS (Russian)"),
     (r"/netcat/|netcat_", "ru", 4, "build", "NetCat CMS (Russian)"),
-    (r"ucoz|ucoz\.net", "ru", 6, "build", "uCoz (Russian site builder)"),
-    (r"cs-cart", "ru", 2, "build", "CS-Cart (Russian-developed e-commerce)"),
-    (r"modx", "ru", 1, "build", "MODX (big Russian community, used worldwide)"),
-    (r"opencart.*russian|ocstore", "ru", 6, "build", "ocStore (Russian OpenCart fork)"),
+    (r"\bucoz\.(ru|net|com|ua|org|kz)\b|//s\d+\.ucoz\.|/\.s/src/", "ru", 6, "build", "uCoz (Russian site builder)"),
+    (r"\bcs-cart\b", "ru", 2, "build", "CS-Cart (Russian-developed e-commerce)"),
+    (r"\bmodx\b", "ru", 1, "build", "MODX (big Russian community, used worldwide)"),
+    (r"\bocstore\b", "ru", 6, "build", "ocStore (Russian OpenCart fork)"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -581,7 +596,6 @@ TEXT_MARKERS = [
     (r"\bICP\s*(备|証|证)", "zh-Hans", 7, "infra", "ICP filing reference"),
     (r"\bИНН\s*:?\s*\d{10,12}", "ru", 8, "infra", "Russian taxpayer ID (INN)"),
     (r"\bОГРН(ИП)?\s*:?\s*\d{13,15}", "ru", 8, "infra", "Russian state registration number (OGRN)"),
-    (r"Роскомнадзор", "ru", 5, "infra", "Roskomnadzor reference"),
     (r"\d{4}年\d{1,2}月\d{1,2}日", "zh-Hans", 3, "content", "Chinese/Japanese date format"),
 ]
 
