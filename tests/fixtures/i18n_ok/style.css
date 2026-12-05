@@ -1,0 +1,4 @@
+/* Base typography */
+body { font-family: Inter, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
+:lang(zh) { font-family: "Noto Sans SC", "PingFang SC", sans-serif; }
+:lang(ja) { font-family: "Noto Sans JP", sans-serif; }
