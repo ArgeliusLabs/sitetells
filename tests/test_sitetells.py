@@ -284,3 +284,17 @@ def test_popular_latin_capable_regional_fonts_are_weak(tmp_path):
 def test_japanese_dates_are_not_a_chinese_tell(tmp_path):
     rep = _page(tmp_path, "<html lang='ja'><body><p>2024年3月12日、東京で会議が開かれました。ニュースをお届けします。</p></body></html>")
     assert not any("date format" in f["title"] for f in rep["findings"])
+
+
+def test_theme_code_comments_are_ignored(tmp_path):
+    # Storm-2035's niothinker.com: Russian comments inside a commercial WordPress theme's JS
+    d = tmp_path / "s"
+    (d / "wp-content" / "themes" / "popito" / "js").mkdir(parents=True)
+    (d / "wp-content" / "themes" / "popito" / "js" / "custom.js").write_text(
+        "// остановить действие функции\n// если достигнуто максимальное значение\nvar a=1;", encoding="utf-8")
+    (d / "index.html").write_text(
+        f"<html lang='en'><head><script src='wp-content/themes/popito/js/custom.js'></script></head><body>{ENGLISH_BODY}</body></html>",
+        encoding="utf-8")
+    args = st.default_args(file=str(d / "index.html"), no_lookups=True)
+    rep = st.analyze(args.file, args)
+    assert "comments" not in keys(rep)

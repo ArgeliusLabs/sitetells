@@ -435,6 +435,14 @@ def collect(target: str, fetcher: Fetcher, max_assets=25, probe_maps=False, is_f
         rel = " ".join(ln.get("rel") or []).lower()
         if "stylesheet" in rel or (ln.get("as") == "style"):
             links.append(absu(ln["href"]))
+    # prefetch linked CSS and first-party JS in parallel (matters a lot through the Wayback Machine)
+    ext_js = [absu(sc["src"]) for sc in page.soup.find_all("script", src=True)]
+    prefetch = [u for u in list(dict.fromkeys(links))[:max_assets] if "fonts.googleapis" not in u]
+    prefetch += [u for u in list(dict.fromkeys(ext_js))[:max_assets] if first_party(u)]
+    if len(prefetch) > 1:
+        import concurrent.futures as _cf
+        with _cf.ThreadPoolExecutor(8) as ex:
+            list(ex.map(fetcher.get, prefetch))
     seen = set()
     queue = list(dict.fromkeys(links))[:max_assets]
     depth = {u: 0 for u in queue}
@@ -1137,7 +1145,7 @@ def js_comments(code: str):
         yield m.group(1)  # longer "comments" are almost always regex literals in minified code
 
 
-VENDOR_PATH = re.compile(r"/(wp-content/plugins|wp-includes|node_modules|vendors?|bower_components|"
+VENDOR_PATH = re.compile(r"(?:^|/)(wp-content/plugins|wp-content/themes|wp-includes|node_modules|vendors?|bower_components|"
                          r"libs?|third[-_]?party|assets/vendor|cdn-cgi)/|jquery|bootstrap|\.bundle\.min\.", re.I)
 
 
@@ -1155,7 +1163,7 @@ def analyze_comments(page: Page, F: Findings, content_region: str):
             items.append(("inline JS comment", c, 6))
     for u, code, fp, _ in page.scripts_ext:
         if VENDOR_PATH.search(u):
-            continue  # plugin / library code was written by someone else
+            continue  # plugin / theme / library code was written by someone else
         for c in js_comments(code):
             items.append((f"JS comment ({clip(u, 50)})", c, 6))
     by = defaultdict(list)
